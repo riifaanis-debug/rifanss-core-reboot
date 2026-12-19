@@ -21,19 +21,23 @@ export const Route = createFileRoute("/api/public/fn/verify-login")({
           };
           const password = body.password ?? "";
 
-          // Database-only sign-in (no hardcoded or env-based credentials)
+          // Database-only sign-in (no hardcoded or env-based credentials).
+          // Without an email, only the single admin account can be selected.
           const email = (body.email ?? body.username ?? "").toLowerCase().trim();
-          if (!email || !password) {
+          if (!password) {
             return json({ success: false, error: "بيانات الدخول غير صحيحة" }, 401);
           }
 
-          const { data: user } = await supabaseAdmin
-            .from("app_users")
-            .select("*")
-            .eq("email", email)
-            .maybeSingle();
+          const { data: users, error: userError } = email
+            ? await supabaseAdmin.from("app_users").select("*").eq("email", email).limit(2)
+            : await supabaseAdmin.from("app_users").select("*").eq("role", "admin").limit(2);
 
-          if (!user || !user.password_hash) {
+          if (userError || users?.length !== 1) {
+            return json({ success: false, error: "بيانات الدخول غير صحيحة" }, 401);
+          }
+
+          const user = users[0];
+          if (!user?.password_hash) {
             return json({ success: false, error: "بيانات الدخول غير صحيحة" }, 401);
           }
 

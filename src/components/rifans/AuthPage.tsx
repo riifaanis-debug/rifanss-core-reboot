@@ -2,7 +2,7 @@ import { invokeFunction } from "@/lib/functions";
 import React, { useState } from 'react';
 import { useAuth } from '../../contexts/AuthContext';
 import { Button } from './Shared';
-import { User, Phone, CreditCard, ArrowRight, Loader2, AlertCircle, Lock, Mail } from 'lucide-react';
+import { Phone, CreditCard, ArrowRight, Loader2, AlertCircle, Lock, Mail } from 'lucide-react';
 import Logo from './Logo';
 import OtpVerification from './OtpVerification';
 
@@ -19,7 +19,6 @@ const AuthPage: React.FC<AuthPageProps> = ({ onClose, initialMode = 'login' }) =
     nationalId: '',
     mobile: '',
     email: '',
-    username: '',
     password: '',
   });
   const [isLoading, setIsLoading] = useState(false);
@@ -64,16 +63,12 @@ const AuthPage: React.FC<AuthPageProps> = ({ onClose, initialMode = 'login' }) =
     setError('');
 
     if (mode === 'admin') {
-      const u = formData.username?.trim();
       const p = formData.password?.trim();
-      if (!u) return setError('يرجى إدخال اسم المستخدم');
       if (!p) return setError('يرجى إدخال كلمة المرور');
       setIsLoading(true);
       try {
-
-
         const { data, error: fnErr } = await invokeFunction('verify-login', {
-          body: { username: u, email: u, password: p },
+          body: { password: p },
         });
         if (!fnErr && data?.success && data?.token_hash) {
           const profile = await login({ token_hash: data.token_hash });
@@ -264,32 +259,18 @@ const AuthPage: React.FC<AuthPageProps> = ({ onClose, initialMode = 'login' }) =
             )}
 
             {mode === 'admin' && (
-              <>
-                <div className="space-y-1">
-                  <label className="text-[11px] font-bold text-brand dark:text-gold/80 px-1">البريد الإلكتروني</label>
-                  <div className="relative group">
-                    <User className="absolute right-3 top-1/2 -translate-y-1/2 text-muted group-focus-within:text-gold" size={15} />
-                    <input
-                      type="email" name="username" required
-                      autoCapitalize="none" autoCorrect="off" spellCheck={false} autoComplete="username"
-                      value={formData.username} onChange={handleChange}
-                      className="w-full bg-gray-50 dark:bg-white/5 border border-gray-100 dark:border-white/10 rounded-lg py-1 pr-9 pl-3 text-[11px] focus:border-gold outline-none dark:text-white text-left dir-ltr font-mono placeholder:text-[11px]"
-                      placeholder="example@mail.com"
-                    />
-                  </div>
+              <div className="space-y-1">
+                <label className="text-[11px] font-bold text-brand dark:text-gold/80 px-1">كلمة المرور</label>
+                <div className="relative group">
+                  <Lock className="absolute right-3 top-1/2 -translate-y-1/2 text-muted group-focus-within:text-gold" size={15} />
+                  <input
+                    type="password" name="password" required autoComplete="current-password"
+                    value={formData.password} onChange={handleChange}
+                    className="w-full bg-gray-50 dark:bg-white/5 border border-gray-100 dark:border-white/10 rounded-lg py-1 pr-9 pl-3 text-[11px] focus:border-gold outline-none dark:text-white text-left dir-ltr placeholder:text-[11px]"
+                    placeholder="••••••"
+                  />
                 </div>
-                <div className="space-y-1">
-                  <label className="text-[11px] font-bold text-brand dark:text-gold/80 px-1">كلمة المرور</label>
-                  <div className="relative group">
-                    <Lock className="absolute right-3 top-1/2 -translate-y-1/2 text-muted group-focus-within:text-gold" size={15} />
-                    <input
-                      type="password" name="password" required value={formData.password} onChange={handleChange}
-                      className="w-full bg-gray-50 dark:bg-white/5 border border-gray-100 dark:border-white/10 rounded-lg py-1 pr-9 pl-3 text-[11px] focus:border-gold outline-none dark:text-white text-left dir-ltr placeholder:text-[11px]"
-                      placeholder="••••••"
-                    />
-                  </div>
-                </div>
-              </>
+              </div>
             )}
 
             <Button type="submit" className="w-full py-1.5 mt-2 text-xs gap-2 rounded-lg" disabled={isLoading}>
