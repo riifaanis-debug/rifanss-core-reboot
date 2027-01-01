@@ -23,17 +23,17 @@ const AuthPage: React.FC<AuthPageProps> = ({ onClose, initialMode = 'login' }) =
   });
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState('');
+  const [showLegacy, setShowLegacy] = useState(false);
   const [otpFlow, setOtpFlow] = useState<{ mode: 'register' | 'login'; nationalId: string; mobile: string; email?: string } | null>(null);
 
-  const { loginWithEmail, loginWithGoogle, loginWithApple, login } = useAuth();
+  const { loginWithGoogle, loginWithApple, login, oauthError, clearOAuthError } = useAuth();
 
   const handleGoogleLogin = async () => {
     setIsLoading(true);
     setError('');
+    clearOAuthError();
     try {
-      const user = await loginWithGoogle();
-      window.location.hash = user.role === 'admin' ? '#/admin' : '#/dashboard';
-      onClose();
+      await loginWithGoogle();
     } catch (err: any) {
       if (err.message !== 'جاري التحويل...') setError(err.message || 'فشل تسجيل الدخول بجوجل');
     } finally {
@@ -179,13 +179,29 @@ const AuthPage: React.FC<AuthPageProps> = ({ onClose, initialMode = 'login' }) =
             </div>
           )}
 
-          {error && (
+          {(error || oauthError) && (
             <div className="mb-3 p-2 bg-red-50 dark:bg-red-900/20 border border-red-100 dark:border-red-800 rounded-lg flex items-center gap-2 text-red-600 dark:text-red-400 text-[10px]">
               <AlertCircle size={14} />
-              <div className="flex-1">{error}</div>
+              <div className="flex-1">{error || oauthError}</div>
             </div>
           )}
 
+          {mode !== 'admin' && (
+            <div className="space-y-2 mb-3">
+              <p className="text-xs text-muted text-center">سجّل الدخول أو أنشئ حسابًا باستخدام Google، دون رمز بريد من ريفانس.</p>
+                <button
+                  type="button" onClick={handleGoogleLogin} disabled={isLoading}
+                  className="w-full flex items-center justify-center gap-2 py-3 bg-white dark:bg-white/5 border border-gold/40 dark:border-white/10 rounded-lg text-xs font-bold text-brand dark:text-white hover:bg-gray-50 dark:hover:bg-white/10"
+                >
+                  <img src="https://www.gstatic.com/firebasejs/ui/2.0.0/images/auth/google.svg" alt="Google" className="w-3.5 h-3.5" />
+                  المتابعة بحساب Google
+                </button>
+              <button type="button" onClick={() => { setShowLegacy(!showLegacy); setError(''); clearOAuthError(); }} className="w-full text-[10px] text-muted underline underline-offset-2">
+                {showLegacy ? 'إخفاء الطريقة السابقة' : 'استخدام طريقة تسجيل الدخول السابقة'}
+              </button>
+            </div>
+          )}
+          {(mode === 'admin' || showLegacy) && (
           <form onSubmit={handleInitialSubmit} className="space-y-2.5" noValidate>
             {mode === 'login' && (
               <>
@@ -295,13 +311,7 @@ const AuthPage: React.FC<AuthPageProps> = ({ onClose, initialMode = 'login' }) =
                   </div>
                 </div>
 
-                <button
-                  type="button" onClick={handleGoogleLogin} disabled={isLoading}
-                  className="w-full flex items-center justify-center gap-2 py-1.5 bg-white dark:bg-white/5 border border-gray-100 dark:border-white/10 rounded-lg text-[10px] font-bold text-brand dark:text-white hover:bg-gray-50 dark:hover:bg-white/10"
-                >
-                  <img src="https://www.gstatic.com/firebasejs/ui/2.0.0/images/auth/google.svg" alt="Google" className="w-3.5 h-3.5" />
-                  المتابعة بحساب Google
-                </button>
+
 
                 <button
                   type="button"
@@ -322,6 +332,8 @@ const AuthPage: React.FC<AuthPageProps> = ({ onClose, initialMode = 'login' }) =
               </>
             )}
 
+          </form>
+          )}
             <button
               type="button" onClick={onClose}
               className="w-full mt-2 text-[10px] text-muted hover:text-brand dark:hover:text-gold underline underline-offset-2"
@@ -331,12 +343,13 @@ const AuthPage: React.FC<AuthPageProps> = ({ onClose, initialMode = 'login' }) =
 
             <button
               type="button"
-              onClick={() => { setMode(mode === 'admin' ? 'login' : 'admin'); setError(''); }}
+              onClick={() => { setMode(mode === 'admin' ? 'login' : 'admin'); setError(''); clearOAuthError(); }}
               className="w-full mt-1 text-[10px] text-muted hover:text-brand dark:hover:text-gold underline underline-offset-2"
             >
               {mode === 'admin' ? 'العودة لتسجيل دخول العميل' : 'تسجيل دخول الإدارة'}
             </button>
-          </form>
+
+
         </div>
       </div>
     </div>

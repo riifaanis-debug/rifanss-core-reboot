@@ -3,10 +3,9 @@ import { invokeFunction } from "@/lib/functions";
 import React, { useState } from 'react';
 import { useAuth } from '@/contexts/AuthContext';
 import { supabase } from '@/integrations/supabase/client';
-import { X } from 'lucide-react';
 
 const ProfileCompletionModal: React.FC = () => {
-  const { user, updateLocalUser, token, logout } = useAuth();
+  const { user, updateLocalUser, logout } = useAuth();
   const [firstName, setFirstName] = useState('');
   const [middleName, setMiddleName] = useState('');
   const [lastName, setLastName] = useState('');
@@ -16,19 +15,11 @@ const ProfileCompletionModal: React.FC = () => {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
-  // Check if profile is incomplete
-  const isIncomplete = user && (!user.fullName || user.fullName?.startsWith('عميل ') || !hasBasicFields());
-
-  function hasBasicFields() {
-    // We check from the user object — if any key field is missing, show modal
-    return false; // We'll check from DB on mount
-  }
-
   const [needsCompletion, setNeedsCompletion] = React.useState(false);
 
   React.useEffect(() => {
     // Admin accounts never complete a customer profile (and must never be deleted from here).
-    if (!user || user.role === 'admin') return;
+    if (!user || user.role === 'admin') { setNeedsCompletion(false); return; }
     const checkProfile = async () => {
       const { data } = await supabase
         .from('app_users')
@@ -39,18 +30,18 @@ const ProfileCompletionModal: React.FC = () => {
       if (data) {
         const missing = !data.first_name || !data.middle_name || !data.last_name || !data.age;
         setNeedsCompletion(missing);
-        if (data.national_id) setNationalId(data.national_id);
-        if (data.phone) setPhone(data.phone);
-        if (data.first_name) setFirstName(data.first_name);
-        if (data.middle_name) setMiddleName(data.middle_name);
-        if (data.last_name) setLastName(data.last_name);
-        if (data.age) setAge(data.age);
+        setNationalId(data.national_id || '');
+        setPhone(data.phone || '');
+        setFirstName(data.first_name || '');
+        setMiddleName(data.middle_name || '');
+        setLastName(data.last_name || '');
+        setAge(data.age || '');
       }
     };
     checkProfile();
   }, [user]);
 
-  if (!user || !needsCompletion) return null;
+  if (!user || user.role === 'admin' || !needsCompletion) return null;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -60,11 +51,7 @@ const ProfileCompletionModal: React.FC = () => {
       setError('يرجى إدخال الاسم الثلاثي كاملاً');
       return;
     }
-    if (!nationalId.trim() || nationalId.trim().length < 10) {
-      setError('يرجى إدخال رقم الهوية بشكل صحيح');
-      return;
-    }
-    if (!phone.trim() || phone.replace(/\D/g, '').length < 9) {
+    if (!phone.trim() || !/^05\d{8}$/.test(phone.trim())) {
       setError('يرجى إدخال رقم الجوال بشكل صحيح');
       return;
     }
@@ -83,7 +70,6 @@ const ProfileCompletionModal: React.FC = () => {
           middle_name: middleName.trim(),
           last_name: lastName.trim(),
           full_name: fullName,
-          national_id: nationalId.trim(),
           phone: phone.trim(),
           age: age.trim(),
         })
@@ -96,11 +82,12 @@ const ProfileCompletionModal: React.FC = () => {
         fullName: fullName,
         name: fullName,
         phone: phone.trim(),
+        mobile: phone.trim(),
       });
 
       // Send admin notification for new client
-      await notifyAdmins('customer_registered');
       try {
+        await notifyAdmins('customer_registered');
         await invokeFunction('notify-admin', {
           body: {
             requestData: {
@@ -187,12 +174,13 @@ const ProfileCompletionModal: React.FC = () => {
             <input
               type="text"
               value={nationalId}
-              onChange={(e) => setNationalId(e.target.value.replace(/\D/g, '').slice(0, 10))}
-              placeholder="1XXXXXXXXX"
+              readOnly
+              placeholder="يُستكمل بعد التحقق من الهوية"
               className={inputClass}
               dir="ltr"
               maxLength={10}
             />
+            {!nationalId && <p className="text-[10px] text-muted text-right mt-1">حساب Google يثبت البريد فقط؛ تواصل مع الدعم لاستكمال التحقق من الهوية.</p>}
           </div>
 
           <div>
@@ -237,19 +225,10 @@ const ProfileCompletionModal: React.FC = () => {
           <button
             type="button"
             disabled={loading}
-            onClick={async () => {
-              if (!confirm('هل أنت متأكد من إلغاء التسجيل والخروج؟ سيتم حذف حسابك.')) return;
-              try {
-                if (user.role !== 'admin') await supabase.from('app_users').delete().eq('id', user.id);
-              } catch (err) {
-                console.error('Failed to delete account:', err);
-              }
-              logout();
-              window.location.hash = '#/';
-            }}
+            onClick={() => { logout(); window.location.hash = '#/'; }}
             className="w-full py-2.5 rounded-xl bg-transparent border border-red-300 text-red-600 font-bold text-sm hover:bg-red-50 transition-all active:scale-[0.98] disabled:opacity-50"
           >
-            الخروج وإلغاء التسجيل
+            تسجيل الخروج
           </button>
         </form>
       </div>
