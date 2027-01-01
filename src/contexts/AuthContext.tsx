@@ -1,5 +1,6 @@
 import { invokeFunction } from "@/lib/functions";
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import type { Session } from '@supabase/supabase-js';
 import { supabase } from '@/integrations/supabase/client';
 import { lovable } from '@/integrations/lovable/index';
 
@@ -32,7 +33,9 @@ interface AuthContextType {
   logout: () => void;
   isLoading: boolean;
   loginWithEmail: (email: string, password: string) => Promise<User>;
-  loginWithGoogle: () => Promise<User>;
+  loginWithGoogle: () => Promise<User | null>;
+  oauthError: string;
+  clearOAuthError: () => void;
   loginWithApple: () => Promise<User>;
 }
 
@@ -63,10 +66,11 @@ function setFileCookie(token: string | null) {
 }
 
 async function loadProfile(authUserId: string): Promise<User | null> {
-  const [{ data: appUser }, { data: roleRow }] = await Promise.all([
-    supabase.from('app_users').select('*').eq('auth_user_id', authUserId).maybeSingle(),
+  const [{ data: appUser, error: profileError }, { data: roleRow, error: roleError }] = await Promise.all([
+    supabase.from('app_users').select('id, full_name, email, phone, national_id, file_number, role').eq('auth_user_id', authUserId).maybeSingle(),
     supabase.from('user_roles').select('role').eq('user_id', authUserId).eq('role', 'admin').maybeSingle(),
   ]);
+  if (profileError || roleError) throw new Error('تعذّر تحميل الحساب.');
   if (!appUser) return null;
   return {
     id: appUser.id,
@@ -87,46 +91,78 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [user, setUser] = useState<User | null>(null);
   const [token, setToken] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [oauthError, setOAuthError] = useState('');
+  const clearOAuthError = () => setOAuthError('');
 
-  const applySession = useCallback(async (session: any) => {
-    if (!session?.user) {
+  const applySession = useCallback(async (session: Session | null) => {
+    const reset = () => {
       try { localStorage.removeItem('user'); } catch { /* ignore */ }
-      setUser(null);
-      setToken(null);
-      setFileCookie(null);
+      setUser(null); setToken(null); setFileCookie(null);
+    };
+    if (!session?.user) {
+      reset();
       return null;
     }
-    setToken(session.access_token);
-    setFileCookie(session.access_token);
-    const profile = await loadProfile(session.user.id);
-    if (!profile) {
-      // Signed in to the auth system but not linked to a customer account: not allowed.
-      await supabase.auth.signOut();
-      setUser(null);
-      setToken(null);
-      setFileCookie(null);
+    const pending = sessionStorage.getItem('oauth_pending');
+    const googleCallback = pending === 'google';
+    try {
+      let profile = await loadProfile(session.user.id);
+      if (!profile && googleCallback) {
+        const resp = await fetch('/api/public/fn/complete-google-login', {
+          method: 'POST',
+          headers: { Authorization: 'Bearer ' + session.access_token },
+        });
+        const data = await resp.json().catch(() => null);
+        if (!resp.ok || !data?.success) {
+          throw new Error(data?.error || 'تعذّر إكمال التسجيل بحساب Google. يرجى المحاولة أو التواصل مع الدعم.');
+        }
+        profile = await loadProfile(session.user.id);
+      }
+      if (!profile) throw new Error('لم يتم ربط هذا الحساب بملف عميل. يرجى التواصل مع الدعم.');
+      if (googleCallback && profile.role === 'admin') throw new Error('يرجى استخدام تسجيل دخول الإدارة.');
+      setToken(session.access_token);
+      setFileCookie(session.access_token);
+      setUser(profile);
+      setOAuthError('');
+      try { localStorage.setItem('user', JSON.stringify(profile)); } catch { /* ignore */ }
+      if (pending) {
+        sessionStorage.removeItem('oauth_pending');
+        const path = sessionStorage.getItem('redirect_after_auth');
+        sessionStorage.removeItem('redirect_after_auth');
+        if (path && path.startsWith('#/')) window.location.hash = path;
+        else if (!sessionStorage.getItem('pending_service_request')) {
+          window.location.hash = profile.role === 'admin' ? '#/admin' : '#/dashboard';
+        }
+      }
+      return profile;
+    } catch (err) {
+      if (pending) {
+        sessionStorage.removeItem('oauth_pending');
+        setOAuthError(err instanceof Error ? err.message : 'تعذّر تسجيل الدخول.');
+      }
+      reset();
+      await supabase.auth.signOut().catch(() => undefined);
       return null;
     }
-    setUser(profile);
-    // Display-only mirror used by legacy helpers; access is enforced by the database, not this value.
-    try { localStorage.setItem('user', JSON.stringify(profile)); } catch { /* ignore */ }
-    return profile;
   }, []);
 
   useEffect(() => {
-    // Drop the legacy browser-only session and offline store (no database data is touched).
     try {
       localStorage.removeItem('token');
       localStorage.removeItem('rifans_offline_users');
     } catch { /* ignore */ }
-
     let active = true;
-    supabase.auth.getSession().then(async ({ data }) => {
-      if (!active) return;
-      await applySession(data.session);
-      setIsLoading(false);
+    let queue = Promise.resolve();
+    const handle = (session: Session | null) => {
+      queue = queue.catch(() => undefined).then(async () => {
+        if (!active) return;
+        await applySession(session);
+        if (active) setIsLoading(false);
+      });
+    };
+    supabase.auth.getSession().then(({ data }) => handle(data.session)).catch(() => {
+      if (active) setIsLoading(false);
     });
-
     const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
       if (event === 'TOKEN_REFRESHED') {
         setToken(session?.access_token ?? null);
@@ -134,23 +170,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         return;
       }
       if (event !== 'SIGNED_IN' && event !== 'SIGNED_OUT' && event !== 'USER_UPDATED') return;
-      setTimeout(async () => {
-        const profile = await applySession(session);
-        // Social sign-in callback: redirect after the session is confirmed
-        if (event === 'SIGNED_IN' && profile && sessionStorage.getItem('oauth_pending')) {
-          sessionStorage.removeItem('oauth_pending');
-          window.location.hash = profile.role === 'admin' ? '#/admin' : '#/dashboard';
-        }
-      }, 0);
+      setTimeout(() => handle(session), 0);
     });
-
-    return () => {
-      active = false;
-      subscription.unsubscribe();
-    };
+    return () => { active = false; subscription.unsubscribe(); };
   }, [applySession]);
 
   const login = async (data: AuthResponse): Promise<User | null> => {
+    sessionStorage.removeItem('oauth_pending');
+    setOAuthError('');
     if (!data?.token_hash) throw new Error('تعذّر تسجيل الدخول');
     const { data: res, error } = await supabase.auth.verifyOtp({ token_hash: data.token_hash, type: 'magiclink' });
     if (error || !res.session) throw new Error('تعذّر تسجيل الدخول، يرجى المحاولة لاحقًا');
@@ -194,27 +221,24 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
-  const loginWithGoogle = async (): Promise<User> => {
-    setIsLoading(true);
+  const loginWithGoogle = async (): Promise<User | null> => {
+    setOAuthError('');
+    sessionStorage.setItem('oauth_pending', 'google');
     try {
-      sessionStorage.setItem('oauth_pending', '1');
-      const result = await lovable.auth.signInWithOAuth("google", {
-        redirect_uri: window.location.origin,
-      });
-      if (result.error) {
-        sessionStorage.removeItem('oauth_pending');
-        throw new Error('فشل تسجيل الدخول بحساب Google');
-      }
-      throw new Error('جاري التحويل...');
-    } finally {
-      setIsLoading(false);
+      const result = await lovable.auth.signInWithOAuth("google", { redirect_uri: window.location.origin });
+      if (result.error) throw new Error('تعذّر تسجيل الدخول بحساب Google. يرجى المحاولة مرة أخرى.');
+      // Auth state events or a redirected page load complete the customer profile.
+      return null;
+    } catch (error) {
+      sessionStorage.removeItem('oauth_pending');
+      throw error;
     }
   };
 
   const loginWithApple = async (): Promise<User> => {
     setIsLoading(true);
     try {
-      sessionStorage.setItem('oauth_pending', '1');
+      sessionStorage.setItem('oauth_pending', 'apple');
       const result = await lovable.auth.signInWithOAuth("apple", {
         redirect_uri: window.location.origin,
       });
@@ -229,7 +253,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   return (
-    <AuthContext.Provider value={{ user, token, login, updateLocalUser, logout, isLoading, loginWithEmail, loginWithGoogle, loginWithApple }}>
+    <AuthContext.Provider value={{ user, token, login, updateLocalUser, logout, isLoading, loginWithEmail, loginWithGoogle, loginWithApple, oauthError, clearOAuthError }}>
       {children}
     </AuthContext.Provider>
   );

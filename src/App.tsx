@@ -133,7 +133,7 @@ const AppContent: React.FC = () => {
     prefill?: any;
   } | null>(null);
   const [showLoginWarning, setShowLoginWarning] = useState(false);
-  const { user, logout } = useAuth();
+  const { user, logout, oauthError } = useAuth();
 
   // Show warning modal on first login
   useEffect(() => {
@@ -245,6 +245,11 @@ const AppContent: React.FC = () => {
       window.removeEventListener('open-service-form', handleOpenServiceForm);
     };
   }, [user]);
+
+  useEffect(() => {
+    if (user) setShowAuth(false);
+    else if (oauthError) { setAuthInitialMode('login'); setShowAuth(true); }
+  }, [user, oauthError]);
 
   // Open waive form or dynamic service form if user just logged in after clicking a service request button
   useEffect(() => {
