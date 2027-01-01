@@ -29,10 +29,12 @@ import ClientCard from './components/rifans/ClientCard';
 import ProfileCompletionModal from './components/rifans/ProfileCompletionModal';
 import DomainVerificationCheck from './components/rifans/DomainVerificationCheck';
 import { legacyToClean, cleanToLegacy } from './lib/routes';
+import { readGoogleReturn } from './lib/google-oauth-return';
 
 // Reads the clean URL, converting any legacy '#/...' hash (old shared links, old buttons) to a clean path.
 const readRoute = (): string => {
   const { pathname, search, hash } = window.location;
+  if (readGoogleReturn(new URL(window.location.href)).isReturn) return cleanToLegacy(pathname) || '#/';
   if (hash.startsWith('#/') || hash === '#') {
     const clean = legacyToClean(hash);
     window.history.replaceState(window.history.state, '', clean);

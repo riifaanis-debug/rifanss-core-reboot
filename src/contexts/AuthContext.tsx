@@ -1,8 +1,10 @@
 import { invokeFunction } from "@/lib/functions";
-import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import { supabase } from '@/integrations/supabase/client';
 import { lovable } from '@/integrations/lovable/index';
+import { createLovableAuth } from '@lovable.dev/cloud-auth-js';
+import { beginGoogleAttempt, hasGoogleAttempt, clearGoogleAttempt, readGoogleReturn, cleanGoogleReturn, googleError } from '@/lib/google-oauth-return';
 
 interface User {
   id: string;
@@ -93,6 +95,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [isLoading, setIsLoading] = useState(true);
   const [oauthError, setOAuthError] = useState('');
   const clearOAuthError = () => setOAuthError('');
+  const [oauthReturn] = useState(() => typeof window === 'undefined' ? null : readGoogleReturn(new URL(window.location.href)));
+  const [returningFromGoogle] = useState(() => typeof window !== 'undefined' && (hasGoogleAttempt() || oauthReturn?.marker || false));
+  const googleReturnPending = useRef(returningFromGoogle);
 
   const applySession = useCallback(async (session: Session | null) => {
     const reset = () => {
@@ -103,11 +108,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       reset();
       return null;
     }
-    const pending = sessionStorage.getItem('oauth_pending');
-    const googleCallback = pending === 'google';
+    let pending: string | null = null;
+    try { pending = sessionStorage.getItem('oauth_pending'); } catch { /* private browser */ }
+    const googleIdentity = session.user.identities?.some(identity => identity.provider === 'google') ?? false;
+    const justReturnedFromGoogle = googleReturnPending.current || pending === 'google' || hasGoogleAttempt();
+    const googleCallback = justReturnedFromGoogle || session.user.app_metadata?.provider === 'google';
+    const shouldCompleteGoogle = googleCallback || googleIdentity;
     try {
       let profile = await loadProfile(session.user.id);
-      if (!profile && googleCallback) {
+      if (!profile && shouldCompleteGoogle) {
         const resp = await fetch('/api/public/fn/complete-google-login', {
           method: 'POST',
           headers: { Authorization: 'Bearer ' + session.access_token },
@@ -125,20 +134,30 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setUser(profile);
       setOAuthError('');
       try { localStorage.setItem('user', JSON.stringify(profile)); } catch { /* ignore */ }
-      if (pending) {
-        sessionStorage.removeItem('oauth_pending');
-        const path = sessionStorage.getItem('redirect_after_auth');
-        sessionStorage.removeItem('redirect_after_auth');
-        if (path && path.startsWith('#/')) window.location.hash = path;
-        else if (!sessionStorage.getItem('pending_service_request')) {
-          window.location.hash = profile.role === 'admin' ? '#/admin' : '#/dashboard';
+      if (pending || justReturnedFromGoogle) {
+        googleReturnPending.current = false;
+        clearGoogleAttempt();
+        let path: string | null = null;
+        let pendingService = false;
+        try {
+          sessionStorage.removeItem('oauth_pending');
+          path = sessionStorage.getItem('redirect_after_auth');
+          sessionStorage.removeItem('redirect_after_auth');
+          pendingService = !!sessionStorage.getItem('pending_service_request');
+        } catch { /* private browser */ }
+        // Only navigate following an OAuth return, not at every token refresh.
+        if (pending || justReturnedFromGoogle) {
+          if (path && path.startsWith('#/')) window.location.hash = path;
+          else if (!pendingService) window.location.hash = profile.role === 'admin' ? '#/admin' : '#/dashboard';
         }
       }
       return profile;
     } catch (err) {
-      if (pending) {
-        sessionStorage.removeItem('oauth_pending');
-        setOAuthError(err instanceof Error ? err.message : 'تعذّر تسجيل الدخول.');
+      if (pending || googleCallback || shouldCompleteGoogle) {
+        googleReturnPending.current = false;
+        clearGoogleAttempt();
+        try { sessionStorage.removeItem('oauth_pending'); } catch { /* private browser */ }
+        setOAuthError(err instanceof Error ? err.message : 'تعذّر تسجيل الدخول. (RF-G06)');
       }
       reset();
       await supabase.auth.signOut().catch(() => undefined);
@@ -160,23 +179,60 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         if (active) setIsLoading(false);
       });
     };
-    supabase.auth.getSession().then(({ data }) => handle(data.session)).catch(() => {
-      if (active) setIsLoading(false);
-    });
+    // Capture the URL before the router/Supabase remove the authentication fragment.
+    // getSession normally consumes it. If needed, explicitly restore the tokens
+    // via Supabase (which validates their session); never trust URL claims alone.
+    let initializing = true;
+    const initialize = async () => {
+      try {
+        const initial = await supabase.auth.getSession();
+        let session = initial.data.session;
+        const callback = oauthReturn;
+        const googleReturn = returningFromGoogle || callback?.isReturn;
+        let restoreFailed = false;
+        if (!session && callback?.accessToken && callback.refreshToken && !callback.error) {
+          const restored = await supabase.auth.setSession({
+            access_token: callback.accessToken, refresh_token: callback.refreshToken,
+          });
+          session = restored.data.session;
+          restoreFailed = Boolean(restored.error);
+        }
+        if (!session && googleReturn && active) {
+          googleReturnPending.current = false;
+          clearGoogleAttempt();
+          setOAuthError(restoreFailed ? 'تعذّر اعتماد جلسة المصادقة. (RF-G07)' : googleError(callback?.error || initial.error?.code));
+        }
+        if (callback?.isReturn) cleanGoogleReturn();
+        if (active) await applySession(session);
+      } catch {
+        if (active && (returningFromGoogle || oauthReturn?.isReturn)) {
+          googleReturnPending.current = false;
+          clearGoogleAttempt();
+          setOAuthError('تعذّر استعادة جلسة تسجيل الدخول. (RF-G08)');
+        }
+        if (oauthReturn?.isReturn) cleanGoogleReturn();
+      } finally {
+        initializing = false;
+        if (active) setIsLoading(false);
+      }
+    };
+    void initialize();
     const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
       if (event === 'TOKEN_REFRESHED') {
         setToken(session?.access_token ?? null);
         setFileCookie(session?.access_token ?? null);
         return;
       }
-      if (event !== 'SIGNED_IN' && event !== 'SIGNED_OUT' && event !== 'USER_UPDATED') return;
+      if (initializing || (event !== 'SIGNED_IN' && event !== 'SIGNED_OUT' && event !== 'USER_UPDATED')) return;
       setTimeout(() => handle(session), 0);
     });
     return () => { active = false; subscription.unsubscribe(); };
-  }, [applySession]);
+  }, [applySession, oauthReturn, returningFromGoogle]);
 
   const login = async (data: AuthResponse): Promise<User | null> => {
-    sessionStorage.removeItem('oauth_pending');
+    googleReturnPending.current = false;
+    clearGoogleAttempt();
+    try { sessionStorage.removeItem('oauth_pending'); } catch { /* private browser */ }
     setOAuthError('');
     if (!data?.token_hash) throw new Error('تعذّر تسجيل الدخول');
     const { data: res, error } = await supabase.auth.verifyOtp({ token_hash: data.token_hash, type: 'magiclink' });
@@ -196,6 +252,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const logout = () => {
+    googleReturnPending.current = false;
+    clearGoogleAttempt();
     supabase.auth.signOut().finally(() => {
       setUser(null);
       setToken(null);
@@ -223,14 +281,22 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const loginWithGoogle = async (): Promise<User | null> => {
     setOAuthError('');
-    sessionStorage.setItem('oauth_pending', 'google');
+    beginGoogleAttempt();
+    googleReturnPending.current = true;
     try {
-      const result = await lovable.auth.signInWithOAuth("google", { redirect_uri: window.location.origin });
-      if (result.error) throw new Error('تعذّر تسجيل الدخول بحساب Google. يرجى المحاولة مرة أخرى.');
-      // Auth state events or a redirected page load complete the customer profile.
+      const callback = new URL('/', window.location.origin);
+      callback.searchParams.set('rf_oauth', 'google');
+      const result = await createLovableAuth().signInWithOAuth("google", { redirect_uri: callback.href });
+      if (result.error) throw new Error('تعذّر بدء المصادقة بحساب Google. (RF-G09)');
+      if (result.redirected) return null;
+      if (!result.tokens) throw new Error('لم تصل جلسة المصادقة من Google. (RF-G05)');
+      const { data, error } = await supabase.auth.setSession(result.tokens);
+      if (error || !data.session) throw new Error('تعذّر اعتماد جلسة المصادقة. (RF-G07)');
+      // The SIGNED_IN event completes the verified customer profile.
       return null;
     } catch (error) {
-      sessionStorage.removeItem('oauth_pending');
+      googleReturnPending.current = false;
+      clearGoogleAttempt();
       throw error;
     }
   };

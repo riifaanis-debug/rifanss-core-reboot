@@ -26,7 +26,7 @@ const AuthPage: React.FC<AuthPageProps> = ({ onClose, initialMode = 'login' }) =
   const [showLegacy, setShowLegacy] = useState(false);
   const [otpFlow, setOtpFlow] = useState<{ mode: 'register' | 'login'; nationalId: string; mobile: string; email?: string } | null>(null);
 
-  const { loginWithGoogle, loginWithApple, login, oauthError, clearOAuthError } = useAuth();
+  const { loginWithGoogle, loginWithApple, login, oauthError, clearOAuthError, isLoading: authLoading } = useAuth();
 
   const handleGoogleLogin = async () => {
     setIsLoading(true);
@@ -190,11 +190,11 @@ const AuthPage: React.FC<AuthPageProps> = ({ onClose, initialMode = 'login' }) =
             <div className="space-y-2 mb-3">
               <p className="text-xs text-muted text-center">سجّل الدخول أو أنشئ حسابًا باستخدام Google، دون رمز بريد من ريفانس.</p>
                 <button
-                  type="button" onClick={handleGoogleLogin} disabled={isLoading}
+                  type="button" onClick={handleGoogleLogin} disabled={isLoading || authLoading}
                   className="w-full flex items-center justify-center gap-2 py-3 bg-white dark:bg-white/5 border border-gold/40 dark:border-white/10 rounded-lg text-xs font-bold text-brand dark:text-white hover:bg-gray-50 dark:hover:bg-white/10"
                 >
                   <img src="https://www.gstatic.com/firebasejs/ui/2.0.0/images/auth/google.svg" alt="Google" className="w-3.5 h-3.5" />
-                  المتابعة بحساب Google
+                  {authLoading || isLoading ? 'جاري إتمام تسجيل الدخول...' : 'المتابعة بحساب Google'}
                 </button>
               <button type="button" onClick={() => { setShowLegacy(!showLegacy); setError(''); clearOAuthError(); }} className="w-full text-[10px] text-muted underline underline-offset-2">
                 {showLegacy ? 'إخفاء الطريقة السابقة' : 'استخدام طريقة تسجيل الدخول السابقة'}
