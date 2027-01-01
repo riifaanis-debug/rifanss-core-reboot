@@ -422,8 +422,11 @@ export type Database = {
       guest_waiver_requests: {
         Row: {
           age: number
+          attachments: NonNullable<Json>
           bank: string
           city: string
+          consent_authorization: boolean
+          consent_terms: boolean
           created_at: string
           email: string | null
           full_name: string
@@ -434,6 +437,8 @@ export type Database = {
           phone: string
           products: NonNullable<Json>
           region: string
+          signature_path: string | null
+          signed_at: string | null
           status: string
           total_amount: number
           updated_at: string
@@ -441,8 +446,11 @@ export type Database = {
         ComputedFields: never
         Insert: {
           age: number
+          attachments?: NonNullable<Json>
           bank: string
           city: string
+          consent_authorization?: boolean
+          consent_terms?: boolean
           created_at?: string
           email?: string | null
           full_name: string
@@ -453,14 +461,19 @@ export type Database = {
           phone: string
           products?: NonNullable<Json>
           region: string
+          signature_path?: string | null
+          signed_at?: string | null
           status?: string
           total_amount?: number
           updated_at?: string
         }
         Update: {
           age?: number
+          attachments?: NonNullable<Json>
           bank?: string
           city?: string
+          consent_authorization?: boolean
+          consent_terms?: boolean
           created_at?: string
           email?: string | null
           full_name?: string
@@ -471,6 +484,8 @@ export type Database = {
           phone?: string
           products?: NonNullable<Json>
           region?: string
+          signature_path?: string | null
+          signed_at?: string | null
           status?: string
           total_amount?: number
           updated_at?: string

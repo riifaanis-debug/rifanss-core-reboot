@@ -85,6 +85,13 @@
       "when": 1792135635227,
       "tag": "0011_guest_waiver_requests",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1798827697376,
+      "tag": "0012_guest_waiver_signature_attachments",
+      "breakpoints": true
     }
   ]
 }
