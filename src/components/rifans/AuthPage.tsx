@@ -23,23 +23,9 @@ const AuthPage: React.FC<AuthPageProps> = ({ onClose, initialMode = 'login' }) =
   });
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState('');
-  const [showLegacy, setShowLegacy] = useState(false);
   const [otpFlow, setOtpFlow] = useState<{ mode: 'register' | 'login'; nationalId: string; mobile: string; email?: string } | null>(null);
 
-  const { loginWithGoogle, loginWithApple, login, oauthError, clearOAuthError, isLoading: authLoading } = useAuth();
-
-  const handleGoogleLogin = async () => {
-    setIsLoading(true);
-    setError('');
-    clearOAuthError();
-    try {
-      await loginWithGoogle();
-    } catch (err: any) {
-      if (err.message !== 'جاري التحويل...') setError(err.message || 'فشل تسجيل الدخول بجوجل');
-    } finally {
-      setIsLoading(false);
-    }
-  };
+  const { login, clearOAuthError, isLoading: authLoading } = useAuth();
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const { name, value } = e.target;
@@ -60,6 +46,7 @@ const AuthPage: React.FC<AuthPageProps> = ({ onClose, initialMode = 'login' }) =
 
   const handleInitialSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    clearOAuthError();
     setError('');
 
     if (mode === 'admin') {
@@ -179,29 +166,18 @@ const AuthPage: React.FC<AuthPageProps> = ({ onClose, initialMode = 'login' }) =
             </div>
           )}
 
-          {(error || oauthError) && (
+          {error && (
             <div className="mb-3 p-2 bg-red-50 dark:bg-red-900/20 border border-red-100 dark:border-red-800 rounded-lg flex items-center gap-2 text-red-600 dark:text-red-400 text-[10px]">
               <AlertCircle size={14} />
-              <div className="flex-1">{error || oauthError}</div>
+              <div className="flex-1">{error}</div>
             </div>
           )}
 
           {mode !== 'admin' && (
-            <div className="space-y-2 mb-3">
-              <p className="text-xs text-muted text-center">سجّل الدخول أو أنشئ حسابًا باستخدام Google، دون رمز بريد من ريفانس.</p>
-                <button
-                  type="button" onClick={handleGoogleLogin} disabled={isLoading || authLoading}
-                  className="w-full flex items-center justify-center gap-2 py-3 bg-white dark:bg-white/5 border border-gold/40 dark:border-white/10 rounded-lg text-xs font-bold text-brand dark:text-white hover:bg-gray-50 dark:hover:bg-white/10"
-                >
-                  <img src="https://www.gstatic.com/firebasejs/ui/2.0.0/images/auth/google.svg" alt="Google" className="w-3.5 h-3.5" />
-                  {authLoading || isLoading ? 'جاري إتمام تسجيل الدخول...' : 'المتابعة بحساب Google'}
-                </button>
-              <button type="button" onClick={() => { setShowLegacy(!showLegacy); setError(''); clearOAuthError(); }} className="w-full text-[10px] text-muted underline underline-offset-2">
-                {showLegacy ? 'إخفاء الطريقة السابقة' : 'استخدام طريقة تسجيل الدخول السابقة'}
-              </button>
-            </div>
+            <p className="text-[11px] text-muted text-center mb-3 leading-relaxed">
+              {mode === 'login' ? 'أدخل رقم الهوية والجوال لإرسال رمز التحقق إلى بريدك الإلكتروني المسجل.' : 'أدخل بياناتك لإرسال رمز التحقق إلى بريدك الإلكتروني.'}
+            </p>
           )}
-          {(mode === 'admin' || showLegacy) && (
           <form onSubmit={handleInitialSubmit} className="space-y-2.5" noValidate>
             {mode === 'login' && (
               <>
@@ -289,51 +265,18 @@ const AuthPage: React.FC<AuthPageProps> = ({ onClose, initialMode = 'login' }) =
               </div>
             )}
 
-            <Button type="submit" className="w-full py-1.5 mt-2 text-xs gap-2 rounded-lg" disabled={isLoading}>
+            <Button type="submit" className="w-full py-1.5 mt-2 text-xs gap-2 rounded-lg" disabled={isLoading || authLoading}>
               {isLoading ? (
                 <Loader2 className="animate-spin mx-auto" size={16} />
               ) : (
                 <>
-                  {mode === 'admin' ? 'دخول المسؤول' : mode === 'register' ? 'إرسال رمز التحقق' : 'تسجيل الدخول'}
+                  {mode === 'admin' ? 'دخول المسؤول' : 'إرسال رمز التحقق'}
                   <ArrowRight size={14} className="rotate-180" />
                 </>
               )}
             </Button>
 
-            {mode !== 'admin' && (
-              <>
-                <div className="relative my-3">
-                  <div className="absolute inset-0 flex items-center">
-                    <div className="w-full border-t border-gray-100 dark:border-white/10"></div>
-                  </div>
-                  <div className="relative flex justify-center text-[9px] uppercase">
-                    <span className="bg-white dark:bg-[#12031a] px-2 text-muted">أو</span>
-                  </div>
-                </div>
-
-
-
-                <button
-                  type="button"
-                  onClick={async () => {
-                    setIsLoading(true); setError('');
-                    try { await loginWithApple(); }
-                    catch (err: any) { if (err.message !== 'جاري التحويل...') setError(err.message || 'فشل تسجيل الدخول بـ Apple'); }
-                    finally { setIsLoading(false); }
-                  }}
-                  disabled={isLoading}
-                  className="w-full flex items-center justify-center gap-2 py-1.5 bg-black dark:bg-white text-white dark:text-black border border-gray-100 dark:border-white/10 rounded-lg text-[10px] font-bold hover:opacity-90"
-                >
-                  <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="currentColor">
-                    <path d="M17.05 20.28c-.98.95-2.05.88-3.08.4-1.09-.5-2.08-.48-3.24 0-1.44.62-2.2.44-3.06-.4C2.79 15.25 3.51 7.59 9.05 7.31c1.35.07 2.29.74 3.08.8 1.18-.24 2.31-.93 3.57-.84 1.51.12 2.65.72 3.4 1.8-3.12 1.87-2.38 5.98.48 7.13-.57 1.5-1.31 2.99-2.54 4.09zM12.03 7.25c-.15-2.23 1.66-4.07 3.74-4.25.29 2.58-2.34 4.5-3.74 4.25z"/>
-                  </svg>
-                  المتابعة بحساب Apple
-                </button>
-              </>
-            )}
-
           </form>
-          )}
             <button
               type="button" onClick={onClose}
               className="w-full mt-2 text-[10px] text-muted hover:text-brand dark:hover:text-gold underline underline-offset-2"

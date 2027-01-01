@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { sendMail } from "@/lib/rifans-mail.server";
+import { sendOtpEmail } from "@/lib/rifans-otp-mail.server";
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
@@ -115,7 +115,7 @@ export const Route = createFileRoute("/api/public/fn/send-otp")({
           const html = `
       <div dir="rtl" style="font-family: Tahoma, Arial, sans-serif; background:#ffffff; padding:16px; max-width:480px; margin:auto; color:#22042C;">
         <div style="text-align:center; padding:12px 0 14px; border-bottom:2px solid #C7A969;">
-          <img src="https://rifanss.com/rifans-logo.png" alt="ريفانس المالية" style="height:64px; width:auto; display:inline-block;" />
+          <img src="https://rifanis.lovable.app/rifans-logo.png" alt="ريفانس المالية" style="height:64px; width:auto; display:inline-block;" />
         </div>
         <div style="padding:18px 6px;">
           <h2 style="color:#22042C; font-size:14px; margin:0 0 8px;">رمز التحقق الخاص بك</h2>
@@ -139,32 +139,24 @@ export const Route = createFileRoute("/api/public/fn/send-otp")({
     `;
 
           const messageId = crypto.randomUUID();
-          let sent = false;
-          try {
-            const result: any = await sendMail({
+          const result = await sendOtpEmail({
               to: email,
               subject: "رمز التحقق - ريفانس المالية",
               html,
               text: `رمز التحقق الخاص بك في ريفانس المالية: ${code}\n\nهذا الرمز صالح لمدة 5 دقائق. لا تشاركه مع أي شخص.`,
-            });
-            sent = !result?.skipped;
-          } catch {
-            sent = false;
-          }
-
+          }, messageId);
           await supabaseAdmin.from("email_send_log").insert({
             message_id: messageId,
             template_name: `otp_${mode}`,
             recipient_email: email,
-            status: sent ? "sent" : "failed",
-            error_message: sent ? null : "OTP email not sent",
+            status: result.sent ? "sent" : "failed",
+            error_message: result.sent ? null : result.reason,
           });
 
-          if (!sent) {
+          if (!result.sent) {
             await supabaseAdmin.from("otp_codes").delete().eq("id", inserted.id);
             return json({ success: false, error: SEND_FAILED });
           }
-
           return json({ success: true, maskedEmail: maskEmail(email) });
         } catch {
           console.error("send-otp error");

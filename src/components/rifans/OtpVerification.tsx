@@ -169,6 +169,8 @@ const OtpVerification: React.FC<OtpVerificationProps> = ({ mode, nationalId, pho
                 ref={el => { inputRefs.current[i] = el; }}
                 type="text"
                 data-otp="true"
+                autoComplete={i === 0 ? "one-time-code" : "off"}
+                aria-label={`رقم ${i + 1} من رمز التحقق`}
                 inputMode="numeric"
                 maxLength={1}
                 value={digit}
