@@ -4,7 +4,7 @@ const GATEWAY = "https://connector-gateway.lovable.dev/resend";
 const DIRECT = "https://api.resend.com";
 const BRAND_DOMAINS = ["rifans.net", "rifanss.com"];
 
-type DeliveryFailure = "gmail_auth" | "gmail_rejected" | "gmail_not_configured" | "not_configured" | "sender_unverified" | "sender_unverified_no_verified_alternative" | "sender_unverified_domain_lookup_denied" | "provider_auth" | "rate_limited" | "provider_rejected" | "network_error";
+type DeliveryFailure = "gmail_scope" | "gmail_reauthorize" | "gmail_gateway_connection" | "gmail_endpoint_denied" | "gmail_auth_401" | "gmail_auth_403" | "gmail_auth" | "gmail_rejected" | "gmail_not_configured" | "not_configured" | "sender_unverified" | "sender_unverified_no_verified_alternative" | "sender_unverified_domain_lookup_denied" | "provider_auth" | "rate_limited" | "provider_rejected" | "network_error";
 type DeliveryResult = { sent: true; providerId?: string } | { sent: false; reason: DeliveryFailure };
 type Transport = { base: string; auth: Record<string, string> };
 
@@ -64,7 +64,14 @@ async function sendWithGmail(opts: { to: string; subject: string; html: string; 
     });
     const result = await response.json().catch(() => null) as { id?: string } | null;
     if (!response.ok) {
-      if (response.status === 401 || response.status === 403) return { sent: false, reason: "gmail_auth" };
+      if (response.status === 401 || response.status === 403) {
+        const details = JSON.stringify(result ?? {});
+        if (/insufficient.?permission|insufficient.?scope|access_token_scope_insufficient|insufficient authentication scope/i.test(details)) return { sent: false, reason: "gmail_scope" };
+        if (/invalid_grant|revoked|expired|invalid.?token|invalid credentials|unauthenticated/i.test(details)) return { sent: false, reason: "gmail_reauthorize" };
+        if (/connection.*(?:not found|not linked|not authorized|not allowed|invalid)|(?:not found|not linked|not authorized|not allowed|invalid).*connection|project.*(?:forbidden|not authorized|not found)|api.?key.*(?:invalid|missing|not valid)/i.test(details)) return { sent: false, reason: "gmail_gateway_connection" };
+        if (/endpoint|path is not allowed|method is not allowed|domain restriction/i.test(details)) return { sent: false, reason: "gmail_endpoint_denied" };
+        return { sent: false, reason: response.status === 401 ? "gmail_auth_401" : "gmail_auth_403" };
+      }
       if (response.status === 429) return { sent: false, reason: "rate_limited" };
       return { sent: false, reason: "gmail_rejected" };
     }
