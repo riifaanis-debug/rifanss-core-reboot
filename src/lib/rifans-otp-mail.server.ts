@@ -1,10 +1,10 @@
-// OTP delivery uses the existing, authorized Resend connection only.
+// Email OTP uses the project-linked Gmail account first, with verified Resend as backup.
 // The alternate sender is restricted to verified domains owned by Rifanis.
 const GATEWAY = "https://connector-gateway.lovable.dev/resend";
 const DIRECT = "https://api.resend.com";
 const BRAND_DOMAINS = ["rifans.net", "rifanss.com"];
 
-type DeliveryFailure = "not_configured" | "sender_unverified" | "sender_unverified_no_verified_alternative" | "sender_unverified_domain_lookup_denied" | "provider_auth" | "rate_limited" | "provider_rejected" | "network_error";
+type DeliveryFailure = "gmail_auth" | "gmail_rejected" | "gmail_not_configured" | "not_configured" | "sender_unverified" | "sender_unverified_no_verified_alternative" | "sender_unverified_domain_lookup_denied" | "provider_auth" | "rate_limited" | "provider_rejected" | "network_error";
 type DeliveryResult = { sent: true; providerId?: string } | { sent: false; reason: DeliveryFailure };
 type Transport = { base: string; auth: Record<string, string> };
 
@@ -16,10 +16,71 @@ export function classifyDelivery(status: number, body: unknown): DeliveryFailure
   return "provider_rejected";
 }
 
+
+// Gmail is an app-connected account; no credentials or mailbox access reach the browser.
+async function sendWithGmail(opts: { to: string; subject: string; html: string; text: string }, messageId: string, gatewayKey: string, connectionKey: string): Promise<DeliveryResult> {
+  // A single bare mailbox only, preventing injection of extra recipients or MIME headers.
+  if (!/^[a-z0-9.!#$%&'*+/=?^_\x60{|}~-]+@[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?\.[a-z]{2,63}$/i.test(opts.to)) {
+    return { sent: false, reason: "provider_rejected" };
+  }
+  const encode = (value: string): string => {
+    const bytes = new TextEncoder().encode(value);
+    let binary = "";
+    for (const byte of bytes) binary += String.fromCharCode(byte);
+    return btoa(binary);
+  };
+  const wrap = (value: string) => encode(value).match(/.{1,76}/g)?.join("\r\n") || "";
+  const boundary = "rifans-" + messageId.replace(/[^a-zA-Z0-9-]/g, "");
+  // Gmail sets the From address to the authenticated connector mailbox.
+  const mime = [
+    "To: " + opts.to,
+    "Subject: =?UTF-8?B?" + encode(opts.subject) + "?=",
+    "MIME-Version: 1.0",
+    'Content-Type: multipart/alternative; boundary="' + boundary + '"',
+    "",
+    "--" + boundary,
+    'Content-Type: text/plain; charset="UTF-8"',
+    "Content-Transfer-Encoding: base64",
+    "",
+    wrap(opts.text),
+    "--" + boundary,
+    'Content-Type: text/html; charset="UTF-8"',
+    "Content-Transfer-Encoding: base64",
+    "",
+    wrap(opts.html),
+    "--" + boundary + "--",
+    "",
+  ].join("\r\n");
+  const raw = encode(mime).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  try {
+    const response = await fetch("https://connector-gateway.lovable.dev/google_mail/gmail/v1/users/me/messages/send", {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer " + gatewayKey,
+        "X-Connection-Api-Key": connectionKey,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ raw }),
+    });
+    const result = await response.json().catch(() => null) as { id?: string } | null;
+    if (!response.ok) {
+      if (response.status === 401 || response.status === 403) return { sent: false, reason: "gmail_auth" };
+      if (response.status === 429) return { sent: false, reason: "rate_limited" };
+      return { sent: false, reason: "gmail_rejected" };
+    }
+    if (!result?.id) return { sent: false, reason: "gmail_rejected" };
+    return { sent: true, providerId: result.id };
+  } catch {
+    return { sent: false, reason: "network_error" };
+  }
+}
+
 export async function sendOtpEmail(opts: { to: string; subject: string; html: string; text: string }, messageId: string): Promise<DeliveryResult> {
+  const gatewayKey = process.env.LOVABLE_API_KEY?.trim();
+  const gmailKey = process.env.GOOGLE_MAIL_API_KEY?.trim();
+  if (gmailKey && gatewayKey) return sendWithGmail(opts, messageId, gatewayKey, gmailKey);
   const key = process.env.RESEND_API_KEY?.trim();
-  const gatewayKey = process.env.LOVABLE_API_KEY;
-  if (!key) return { sent: false, reason: "not_configured" };
+  if (!key) return { sent: false, reason: "gmail_not_configured" };
   const from = process.env.RIFANS_OTP_FROM?.trim() || "ريفانس المالية <no-reply@mail.rifanss.com>";
   const currentDomain = from.match(/@([a-z0-9.-]+)>?$/i)?.[1]?.toLowerCase();
   const transports: Transport[] = [];
