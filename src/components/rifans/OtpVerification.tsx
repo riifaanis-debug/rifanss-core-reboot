@@ -134,8 +134,8 @@ const OtpVerification: React.FC<OtpVerificationProps> = ({ mode, nationalId, pho
         <div className="p-4 text-center">
           <Logo className="w-[80px] h-auto justify-center mb-2 mx-auto" />
           
-          <div className="w-12 h-12 bg-gold/10 rounded-full flex items-center justify-center mx-auto mb-2">
-            <ShieldCheck className="text-gold" size={24} />
+          <div className="w-12 h-12 bg-green-100 dark:bg-green-900/30 rounded-full flex items-center justify-center mx-auto mb-2">
+            <ShieldCheck className="text-green-600 dark:text-green-400" size={24} />
           </div>
           
           <h2 className="text-sm font-bold text-brand dark:text-white mb-1">التحقق من البريد الإلكتروني</h2>
@@ -149,11 +149,6 @@ const OtpVerification: React.FC<OtpVerificationProps> = ({ mode, nationalId, pho
             )}
           </p>
 
-          {sent && (
-            <div className="mb-3 px-2 py-1.5 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800/40 rounded-lg text-[9px] text-amber-800 dark:text-amber-300 leading-tight">
-              يرجى تفقد مجلد <b>البريد غير الهام (Junk / Spam)</b> إذا لم تجد الرسالة.
-            </div>
-          )}
 
           {error && (
             <div className="mb-3 p-2 bg-red-50 dark:bg-red-900/20 border border-red-100 dark:border-red-800 rounded-lg text-red-600 dark:text-red-400 text-[10px]">
